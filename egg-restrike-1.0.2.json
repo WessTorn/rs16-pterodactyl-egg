@@ -1,0 +1,132 @@
+{
+    "_comment": "Independent HNSRU test configuration for maybewewill/rs16 v1.0.2. Linux amd64 only.",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-28T00:00:00+00:00",
+    "name": "ReStrike 1.0.2 | CS 1.6 Rust",
+    "author": "restrike-egg@example.com",
+    "description": "Тестовый ReStrike, Linux x86_64, UDP. SteamCMD или ручная загрузка cstrike и valve. Пароль в join-password.txt. Без VAC и проверки SteamID. Ставить отдельно от ReHLDS.",
+    "features": null,
+    "docker_images": {
+        "ReStrike | Ubuntu 26.04 LTS (amd64)": "ghcr.io/wesstorn/rs16-game-ubuntu:latest"
+    },
+    "file_denylist": [],
+    "startup": "exec /bin/bash ./start-restrike.sh",
+    "config": {
+        "files": "{}",
+        "startup": "{\"done\": \"cs-server (Protocol 48) listening\"}",
+        "logs": "{}",
+        "stop": "quit"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\nset -euo pipefail\numask 022\ncd /mnt/server\ndie() { echo \"[ReStrike] $*\" >&2; exit 1; }\n[[ $(uname -m) == x86_64 ]] || die 'Requires a Linux amd64 node.'\ncase \"${RS_ASSETS:-steamcmd}\" in steamcmd|manual) ;; *) die 'RS_ASSETS must be steamcmd or manual.' ;; esac\nfor f in cs-server start-restrike.sh join-password.txt cstrike valve; do\n    [[ ! -L \"$f\" ]] || die \"Refusing to overwrite symlink: $f\"\ndone\nif [[ -f hlds_run || -f hlds_linux || -f srcds_run ]]; then\n    die 'Detected a different game server. Create a separate empty Pterodactyl server.'\nfi\nstage=$(mktemp -d \"$PWD/.rs16-install.XXXXXXXX\")\ntrap 'rm -rf -- \"$stage\"' EXIT\nfetch() { curl --fail --location --silent --show-error --retry 3 --connect-timeout 25 --max-time 600 --proto '=https' --proto-redir '=https' --output \"$2\" \"$1\"; }\nname=rs16-v1.0.2-linux-x86_64\necho '[ReStrike] Downloading v1.0.2 (Linux x86_64)...'\nfetch \"https://github.com/maybewewill/rs16/releases/download/v1.0.2/$name.tar.gz\" \"$stage/release.tgz\"\necho \"6ba3fa91693162b1674f6095117081a32040282c744cd08cd2a5a754c0481de1  $stage/release.tgz\" | sha256sum -c -\ntar -xzf \"$stage/release.tgz\" --no-same-owner -C \"$stage\" \"$name/cs-server\" \"$name/LICENSE\" \"$name/THIRD-PARTY-NOTICES.md\"\nchmod 755 \"$stage/$name/cs-server\"\nif [[ \"${RS_ASSETS:-steamcmd}\" == steamcmd && ! -e cstrike && ! -e valve ]]; then\n    echo '[ReStrike] Installing CS 1.6 dedicated server data via SteamCMD, app 90.'\n    mkdir \"$stage/steamcmd\" \"$stage/home\" \"$stage/game\"\n    fetch https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz \"$stage/steam.tgz\"\n    tar -xzf \"$stage/steam.tgz\" --no-same-owner -C \"$stage/steamcmd\"\n    export HOME=\"$stage/home\"\n    game=\"$stage/game\"\n    ready() {\n        [[ -s \"$game/cstrike/maps/de_dust2.bsp\" && -d \"$game/valve\" && -s \"$game/cstrike/models/player/leet/leet.mdl\" ]] &&\n          [[ -s \"$game/valve/decals.wad\" || -s \"$game/cstrike/decals.wad\" ]]\n    }\n    for attempt in 1 2 3 4; do\n        echo \"[ReStrike] SteamCMD attempt $attempt/4\"\n        (cd \"$stage/steamcmd\" && timeout 600 ./steamcmd.sh +force_install_dir \"$game\" +login anonymous +app_set_config 90 mod cstrike +app_update 90 validate +quit) || echo '[ReStrike] Checking downloaded files after SteamCMD exit.'\n        if ready; then break; fi\n    done\n    ready || die 'SteamCMD did not provide all required files. Set RS_ASSETS=manual, reinstall, then upload cstrike/ and valve/ from your Steam installation.'\n    mv -T \"$game/cstrike\" ./cstrike\n    mv -T \"$game/valve\" ./valve\n    echo '[ReStrike] Game data installed.'\nelse\n    echo '[ReStrike] Keeping existing data. Supply cstrike/ and valve/ manually if missing.'\nfi\ncat > \"$stage/start-restrike.sh\" <<'RS16_LAUNCH'\n#!/bin/bash\nset -euo pipefail\ncd /home/container\nfail() { printf '[ReStrike] %s\\n' \"$*\" >&2; exit 1; }\ninteger() {\n    local value=\"${1:-}\" lo=\"$2\" hi=\"$3\"\n    [[ \"$value\" =~ ^(0|[1-9][0-9]{0,4})$ ]] && (( value >= lo && value <= hi )) || fail \"Invalid $4 (expected $lo..$hi).\"\n}\n[[ $(uname -m) == x86_64 ]] || fail 'Linux x86_64 required.'\n[[ -x ./cs-server ]] || fail 'Missing cs-server. Use Reinstall to restore the executable.'\ninteger \"${SERVER_PORT:-}\" 1 65535 SERVER_PORT\ninteger \"${RS_PLAYERS:-}\" 1 32 RS_PLAYERS\ninteger \"${RS_BOTS:-}\" 0 31 RS_BOTS\ninteger \"${RS_TICRATE:-}\" 30 2000 RS_TICRATE\ninteger \"${RS_AA:-}\" 1 1000 RS_AA\ninteger \"${RS_KZ:-}\" 0 1 RS_KZ\ninteger \"${RS_REPLAYS:-}\" 0 32 RS_REPLAYS\ninteger \"${RS_AMXX:-}\" 0 1 RS_AMXX\n(( RS_BOTS < RS_PLAYERS )) || fail 'Reserve at least one player slot. Reduce RS_BOTS.'\n[[ \"${RS_MAP:-}\" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$ && \"$RS_MAP\" != *.bsp ]] || fail 'Invalid RS_MAP. Specify a map name without .bsp.'\n[[ -n \"${RS_HOSTNAME:-}\" && \"$RS_HOSTNAME\" != *$'\\n'* && \"$RS_HOSTNAME\" != *$'\\r'* ]] || fail 'Invalid RS_HOSTNAME.'\n[[ -d cstrike && -d valve ]] || fail 'Upload cstrike/ and valve/ to the server root (next to cs-server), then start again.'\n[[ -s \"cstrike/maps/$RS_MAP.bsp\" ]] || fail \"Missing cstrike/maps/$RS_MAP.bsp. Check spelling and case.\"\n[[ -s valve/decals.wad || -s cstrike/decals.wad ]] || fail 'Missing decals.wad. Upload complete CS 1.6 game files.'\n[[ -f join-password.txt && ! -L join-password.txt ]] || fail 'Create join-password.txt with a private password (8-24 ASCII letters or numbers).'\npw=$(<join-password.txt)\npw=${pw%$'\\r'}\n[[ \"$pw\" =~ ^[A-Za-z0-9]{8,24}$ ]] || fail 'Set join-password.txt to one password (8-24 ASCII letters or numbers).'\nargs=(--gamedir \"$PWD\" --ip 0.0.0.0 --port \"$SERVER_PORT\"\n      --hostname \"$RS_HOSTNAME\" --map \"$RS_MAP\" --maxplayers \"$RS_PLAYERS\"\n      --bots \"$RS_BOTS\" --sys-ticrate \"$RS_TICRATE\" --replay-rounds \"$RS_REPLAYS\"\n      -insecure -nomaster +sv_lan 0 +sv_airaccelerate \"$RS_AA\"\n      +sv_kz_mode \"$RS_KZ\" +sv_kz_timer \"$RS_KZ\" +sv_ljstats \"$RS_KZ\"\n      +sv_password \"$pw\")\nif [[ \"$RS_AMXX\" == 1 ]]; then\n    [[ -d cstrike/addons/amxmodx ]] || fail 'Upload cstrike/addons/amxmodx first or set RS_AMXX=0.'\n    args+=(--amxx-dir \"$PWD/cstrike/addons/amxmodx\")\nfi\nexport RUST_LOG=info\nprintf '[ReStrike] UDP %s | map %s | %s slots | %s bots | AA %s | private test\\n' \"$SERVER_PORT\" \"$RS_MAP\" \"$RS_PLAYERS\" \"$RS_BOTS\" \"$RS_AA\"\nexec ./cs-server \"${args[@]}\"\nRS16_LAUNCH\nchmod 755 \"$stage/start-restrike.sh\"\nif [[ ! -e join-password.txt ]]; then\n    (umask 077; od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > \"$stage/password\"; echo >> \"$stage/password\")\n    mv -T \"$stage/password\" join-password.txt\nfi\nmv -fT \"$stage/$name/LICENSE\" ./LICENSE-ReStrike\nmv -fT \"$stage/$name/THIRD-PARTY-NOTICES.md\" ./THIRD-PARTY-NOTICES-ReStrike.md\nmv -fT \"$stage/$name/cs-server\" ./cs-server\nmv -fT \"$stage/start-restrike.sh\" ./start-restrike.sh\necho '[ReStrike] Installed. See Files -> join-password.txt. The game port comes from the primary allocation.'\n",
+            "container": "ghcr.io/pterodactyl/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Установка ресурсов",
+            "description": "steamcmd — получить данные CS 1.6 (App 90) в пустой каталог. manual — загрузить cstrike и valve по SFTP. Существующие папки сохраняются.",
+            "env_variable": "RS_ASSETS",
+            "default_value": "steamcmd",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "required|string|in:steamcmd,manual",
+            "field_type": "text"
+        },
+        {
+            "name": "Название сервера",
+            "description": "Имя в списке серверов. Пароль для подключения находится в Files → join-password.txt.",
+            "env_variable": "RS_HOSTNAME",
+            "default_value": "HNSRU ReStrike TEST",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:60",
+            "field_type": "text"
+        },
+        {
+            "name": "Стартовая карта",
+            "description": "Имя карты без расширения .bsp. На Linux учитывается регистр букв.",
+            "env_variable": "RS_MAP",
+            "default_value": "de_dust2",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:63|regex:/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Количество слотов",
+            "description": "От 1 до 32, включая ботов.",
+            "env_variable": "RS_PLAYERS",
+            "default_value": "12",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:1,32",
+            "field_type": "text"
+        },
+        {
+            "name": "Количество ботов",
+            "description": "Оставьте минимум один слот для игрока. Для HNS и KZ рекомендуется 0.",
+            "env_variable": "RS_BOTS",
+            "default_value": "5",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:0,31",
+            "field_type": "text"
+        },
+        {
+            "name": "Частота сервера",
+            "description": "Целевое значение sys_ticrate. Начните со 100 и проверьте нагрузку.",
+            "env_variable": "RS_TICRATE",
+            "default_value": "100",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:30,2000",
+            "field_type": "text"
+        },
+        {
+            "name": "Ускорение в воздухе",
+            "description": "Значение sv_airaccelerate. Обычно 10 для классического режима и 100 для HNS 100aa.",
+            "env_variable": "RS_AA",
+            "default_value": "10",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:1,1000",
+            "field_type": "text"
+        },
+        {
+            "name": "Kreedz и JumpStats",
+            "description": "1 включает sv_kz_mode, sv_kz_timer и sv_ljstats. При смене режима проверьте настройки карты.",
+            "env_variable": "RS_KZ",
+            "default_value": "0",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|in:0,1",
+            "field_type": "text"
+        },
+        {
+            "name": "Повторы раундов",
+            "description": "0 выключает запись. 1–32 задаёт число раундов в памяти. Веб-панель Egg не открывает.",
+            "env_variable": "RS_REPLAYS",
+            "default_value": "0",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:0,32",
+            "field_type": "text"
+        },
+        {
+            "name": "Встроенный AMXX",
+            "description": "0 для первого запуска. 1 загружает cstrike/addons/amxmodx через встроенный интерпретатор Pawn. Полной совместимости с ReAPI и SQLx нет.",
+            "env_variable": "RS_AMXX",
+            "default_value": "0",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|in:0,1",
+            "field_type": "text"
+        }
+    ]
+}
