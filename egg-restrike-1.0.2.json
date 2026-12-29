@@ -10,7 +10,7 @@
     "description": "ReStrike, Linux x86_64, UDP. SteamCMD или ручная загрузка cstrike и valve. Настройки игры в cstrike/server.cfg. По умолчанию вход без пароля. Без VAC и проверки SteamID. Ставить отдельно от ReHLDS.",
     "features": null,
     "docker_images": {
-        "ReStrike | Ubuntu 26.04 LTS (amd64)": "ghcr.io/wesstorn/rs16-game-ubuntu:latest"
+        "ReStrike | Ubuntu 26.04 LTS (amd64) | Image 1.0": "ghcr.io/wesstorn/rs16-game-ubuntu:1.0"
     },
     "file_denylist": [],
     "startup": "exec ./cs-server --gamedir /home/container --ip 0.0.0.0 --port \"${SERVER_PORT}\" --map \"${RS_MAP}\" --maxplayers \"${RS_PLAYERS}\" --sys-ticrate \"${RS_TICRATE}\" --bots \"${RS_BOTS}\" --replay-rounds \"${RS_REPLAYS}\" -insecure -nomaster +sv_lan 0",

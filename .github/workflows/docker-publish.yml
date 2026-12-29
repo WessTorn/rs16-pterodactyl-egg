@@ -3,6 +3,7 @@ name: Publish ReStrike image
 on:
   push:
     tags:
+      - 'v[0-9]+.[0-9]+'
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
 permissions:
@@ -72,7 +73,7 @@ jobs:
       - name: Update latest only for the highest stable tag
         run: |
           set -euo pipefail
-          newest=$(git tag --list | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
+          newest=$(git tag --list | grep -Ex 'v[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -V | tail -n 1)
           if [[ "$GITHUB_REF_NAME" == "$newest" ]]; then
             docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
             docker push "$IMAGE:latest"
