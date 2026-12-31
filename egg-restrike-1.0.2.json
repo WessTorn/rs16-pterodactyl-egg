@@ -7,13 +7,13 @@
     "exported_at": "2026-12-28T00:00:00+00:00",
     "name": "ReStrike 1.0.2 | CS 1.6 Rust",
     "author": "restrike-egg@example.com",
-    "description": "ReStrike, Linux x86_64, UDP. SteamCMD или ручная загрузка cstrike и valve. Настройки игры в cstrike/server.cfg. По умолчанию вход без пароля. Без VAC и проверки SteamID. Ставить отдельно от ReHLDS.",
+    "description": "ReStrike, Linux x86_64, UDP. Автоматическая установка ресурсов через SteamCMD. Настройки игры в cstrike/server.cfg. По умолчанию вход без пароля. Без VAC и проверки SteamID. Ставить отдельно от ReHLDS.",
     "features": null,
     "docker_images": {
         "ReStrike | Ubuntu 26.04 LTS (amd64) | Image 1.0": "ghcr.io/wesstorn/rs16-game-ubuntu:1.0"
     },
     "file_denylist": [],
-    "startup": "exec ./cs-server --gamedir /home/container --ip 0.0.0.0 --port \"${SERVER_PORT}\" --map \"${RS_MAP}\" --maxplayers \"${RS_PLAYERS}\" --sys-ticrate \"${RS_TICRATE}\" --bots \"${RS_BOTS}\" --replay-rounds \"${RS_REPLAYS}\" -insecure -nomaster +sv_lan 0",
+    "startup": "exec ./cs-server --gamedir /home/container --ip 0.0.0.0 --port \"${SERVER_PORT}\" --map \"${RS_MAP}\" --maxplayers \"${RS_PLAYERS}\" --sys-ticrate \"${RS_TICRATE}\" --bots \"${RS_BOTS}\" -pingboost \"${RS_PINGBOOST}\" --replay-rounds 0 -insecure -nomaster +sv_lan 0",
     "config": {
         "files": "{}",
         "startup": "{\"done\": \"cs-server (Protocol 48) listening\"}",
@@ -22,20 +22,40 @@
     },
     "scripts": {
         "installation": {
-            "script": "#!/bin/bash\nset -euo pipefail\numask 022\ncd /mnt/server\ndie() { echo \"[ReStrike] $*\" >&2; exit 1; }\n[[ $(uname -m) == x86_64 ]] || die 'Requires a Linux amd64 node.'\ncase \"${RS_ASSETS:-steamcmd}\" in steamcmd|manual) ;; *) die 'RS_ASSETS must be steamcmd or manual.' ;; esac\nfor f in cs-server cstrike valve cstrike/server.cfg; do\n    [[ ! -L \"$f\" ]] || die \"Refusing to overwrite symlink: $f\"\ndone\nif [[ -f hlds_run || -f hlds_linux || -f srcds_run ]]; then\n    die 'Detected a different game server. Create a separate empty Pterodactyl server.'\nfi\nfor dir in cstrike valve; do\n    [[ ! -e \"$dir\" || -d \"$dir\" ]] || die \"Expected directory: $dir\"\ndone\n[[ ! -e cstrike/server.cfg || -f cstrike/server.cfg ]] || die 'Invalid cstrike/server.cfg.'\nif [[ \"${RS_ASSETS:-steamcmd}\" == steamcmd && ( -e cstrike || -e valve ) ]]; then\n    [[ -d cstrike && -d valve ]] || die 'Incomplete install. Restore the missing cstrike/ or valve/ directory, or use manual mode.'\nfi\nstage=$(mktemp -d \"$PWD/.rs16-install.XXXXXXXX\")\ntrap 'rm -rf -- \"$stage\"' EXIT\nfetch() { curl --fail --location --silent --show-error --retry 3 --connect-timeout 25 --max-time 600 --proto '=https' --proto-redir '=https' --output \"$2\" \"$1\"; }\nname=rs16-v1.0.2-linux-x86_64\necho '[ReStrike] Downloading v1.0.2 (Linux x86_64)...'\nfetch \"https://github.com/maybewewill/rs16/releases/download/v1.0.2/$name.tar.gz\" \"$stage/release.tgz\"\necho \"6ba3fa91693162b1674f6095117081a32040282c744cd08cd2a5a754c0481de1  $stage/release.tgz\" | sha256sum -c -\ntar -xzf \"$stage/release.tgz\" --no-same-owner -C \"$stage\" \"$name/cs-server\"\nchmod 755 \"$stage/$name/cs-server\"\ncat > \"$stage/server.cfg\" <<'CFG'\nhostname \"ReStrike Server\"\nsv_password \"\"\nrcon_password \"\"\n\nsv_airaccelerate 10\nsv_gravity 800\nsv_kz_mode 0\nsv_ljstats 0\n\nmp_freezetime 0\nmp_roundtime 3\nmp_timelimit 30\nCFG\nif [[ \"${RS_ASSETS:-steamcmd}\" == steamcmd && ! -e cstrike && ! -e valve ]]; then\n    echo '[ReStrike] Installing CS 1.6 dedicated server data via SteamCMD, app 90.'\n    mkdir \"$stage/steamcmd\" \"$stage/home\" \"$stage/game\"\n    fetch https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz \"$stage/steam.tgz\"\n    tar -xzf \"$stage/steam.tgz\" --no-same-owner -C \"$stage/steamcmd\"\n    export HOME=\"$stage/home\"\n    game=\"$stage/game\"\n    ready() {\n        [[ -s \"$game/cstrike/maps/de_dust2.bsp\" && -d \"$game/valve\" && -s \"$game/cstrike/models/player/leet/leet.mdl\" ]] &&\n          [[ -s \"$game/valve/decals.wad\" || -s \"$game/cstrike/decals.wad\" ]]\n    }\n    for attempt in 1 2 3 4; do\n        echo \"[ReStrike] SteamCMD attempt $attempt/4\"\n        (cd \"$stage/steamcmd\" && timeout 600 ./steamcmd.sh +force_install_dir \"$game\" +login anonymous +app_set_config 90 mod cstrike +app_update 90 validate +quit) || echo '[ReStrike] Checking downloaded files after SteamCMD exit.'\n        if ready; then break; fi\n    done\n    ready || die 'SteamCMD did not provide all required files. Set RS_ASSETS=manual, reinstall, then upload cstrike/ and valve/ from your Steam installation.'\n    # Replace only the stock HLDS config in the staging directory.\n    mv -fT \"$stage/server.cfg\" \"$game/cstrike/server.cfg\"\n    mv -T \"$game/cstrike\" ./cstrike\n    mv -T \"$game/valve\" ./valve\n    echo '[ReStrike] Game data installed.'\nelif [[ \"${RS_ASSETS:-steamcmd}\" == manual ]]; then\n    echo '[ReStrike] Manual mode. Supply cstrike/ and valve/ before startup.'\nfi\nmkdir -p cstrike\nif [[ ! -e cstrike/server.cfg ]]; then\n    mv -T \"$stage/server.cfg\" cstrike/server.cfg\nfi\nmv -fT \"$stage/$name/cs-server\" ./cs-server\necho '[ReStrike] Installed. Game settings: cstrike/server.cfg'\n",
+            "script": "#!/bin/bash\nset -euo pipefail\numask 022\ncd /mnt/server\ndie() { echo \"[ReStrike] $*\" >&2; exit 1; }\n[[ $(uname -m) == x86_64 ]] || die 'Requires a Linux amd64 node.'\napp_id=${SRCDS_APPID:-90}\nmod=${HLDS_GAME:-cstrike}\nbranch=${SRCDS_BETAID-steam_legacy}\n[[ \"$app_id\" == 90 && \"$mod\" == cstrike ]] || die 'Expected Steam app 90 and mod cstrike.'\ncase \"$branch\" in steam_legacy|'') ;; *) die 'Invalid SteamCMD branch.' ;; esac\nfor f in cs-server cstrike valve cstrike/server.cfg; do\n    [[ ! -L \"$f\" ]] || die \"Refusing to overwrite symlink: $f\"\ndone\nif [[ -f hlds_run || -f hlds_linux || -f srcds_run ]]; then\n    die 'Detected a different game server. Create a separate empty Pterodactyl server.'\nfi\nfor dir in cstrike valve; do\n    [[ ! -e \"$dir\" || -d \"$dir\" ]] || die \"Expected directory: $dir\"\ndone\n[[ ! -e cstrike/server.cfg || -f cstrike/server.cfg ]] || die 'Invalid cstrike/server.cfg.'\nstage=$(mktemp -d \"$PWD/.rs16-install.XXXXXXXX\")\ntrap 'rm -rf -- \"$stage\"' EXIT\nfetch() { curl --fail --location --silent --show-error --retry 3 --connect-timeout 25 --max-time 600 --proto '=https' --proto-redir '=https' --output \"$2\" \"$1\"; }\nname=rs16-v1.0.2-linux-x86_64\necho '[ReStrike] Downloading v1.0.2 (Linux x86_64)...'\nfetch \"https://github.com/maybewewill/rs16/releases/download/v1.0.2/$name.tar.gz\" \"$stage/release.tgz\"\necho \"6ba3fa91693162b1674f6095117081a32040282c744cd08cd2a5a754c0481de1  $stage/release.tgz\" | sha256sum -c -\ntar -xzf \"$stage/release.tgz\" --no-same-owner -C \"$stage\" \"$name/cs-server\"\nchmod 755 \"$stage/$name/cs-server\"\ncat > \"$stage/server.cfg\" <<'CFG'\nhostname \"ReStrike Server\"\nsv_password \"\"\nrcon_password \"\"\n\nsv_airaccelerate 10\nsv_gravity 800\nsv_kz_mode 0\nsv_ljstats 0\n\nmp_freezetime 0\nmp_roundtime 3\nmp_timelimit 30\nCFG\necho '[ReStrike] Installing CS 1.6 dedicated server data via SteamCMD, app 90.'\nmkdir \"$stage/steamcmd\" \"$stage/home\" \"$stage/game\"\nfetch https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz \"$stage/steam.tgz\"\ntar -xzf \"$stage/steam.tgz\" --no-same-owner -C \"$stage/steamcmd\"\nexport HOME=\"$stage/home\"\ngame=\"$stage/game\"\nready() {\n    local root=$1\n    [[ -s \"$root/cstrike/maps/de_dust2.bsp\" && -d \"$root/valve\" && -s \"$root/cstrike/models/player/leet/leet.mdl\" ]] &&\n      [[ -s \"$root/valve/decals.wad\" || -s \"$root/cstrike/decals.wad\" ]]\n}\nargs=(+force_install_dir \"$game\" +login anonymous +app_set_config \"$app_id\" mod \"$mod\" +app_update \"$app_id\")\nif [[ -n \"$branch\" ]]; then args+=(-beta \"$branch\"); fi\nfor attempt in 1 2 3 4; do\n    echo \"[ReStrike] SteamCMD attempt $attempt/4\"\n    if (cd \"$stage/steamcmd\" && timeout 600 ./steamcmd.sh \"${args[@]}\" +quit) && ready \"$game\"; then\n        break\n    fi\n    if (( attempt == 4 )); then die 'SteamCMD failed to install CS 1.6 data. Check the log and retry installation.'; fi\ndone\n\n# Replace the stock config only in staging. Keep all existing server files.\nmv -fT \"$stage/server.cfg\" \"$game/cstrike/server.cfg\"\nfor dir in cstrike valve; do\n    if [[ -d \"$dir\" ]]; then\n        cp -Rn -- \"$game/$dir/.\" \"./$dir/\"\n    else\n        mv -T \"$game/$dir\" \"./$dir\"\n    fi\ndone\nready \"$PWD\" || die 'Game data is incomplete. Check existing files for empty or invalid entries.'\nmv -fT \"$stage/$name/cs-server\" ./cs-server\necho '[ReStrike] Installed. Game settings: cstrike/server.cfg'\n",
             "container": "ghcr.io/pterodactyl/installers:debian",
             "entrypoint": "bash"
         }
     },
     "variables": [
         {
-            "name": "Установка ресурсов",
-            "description": "steamcmd — получить данные CS 1.6 (App 90) в пустой каталог. manual — загрузить cstrike и valve по SFTP. Существующие папки сохраняются.",
-            "env_variable": "RS_ASSETS",
-            "default_value": "steamcmd",
-            "user_viewable": true,
+            "name": "Steam App ID",
+            "description": "HLDS Dedicated Server.",
+            "env_variable": "SRCDS_APPID",
+            "default_value": "90",
+            "user_viewable": false,
             "user_editable": false,
-            "rules": "required|string|in:steamcmd,manual",
+            "rules": "required|integer|in:90",
+            "field_type": "text"
+        },
+        {
+            "name": "Игра SteamCMD",
+            "description": "Ресурсы Counter-Strike 1.6.",
+            "env_variable": "HLDS_GAME",
+            "default_value": "cstrike",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string|in:cstrike",
+            "field_type": "text"
+        },
+        {
+            "name": "Ветка SteamCMD",
+            "description": "Оставьте пустым для публичной ветки.",
+            "env_variable": "SRCDS_BETAID",
+            "default_value": "steam_legacy",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "nullable|string|in:steam_legacy",
             "field_type": "text"
         },
         {
@@ -79,18 +99,28 @@
             "field_type": "text"
         },
         {
-            "name": "Повторы раундов",
-            "description": "0 выключает запись. 1–32 задаёт число раундов в памяти. Веб-панель Egg не открывает.",
-            "env_variable": "RS_REPLAYS",
+            "name": "Pingboost",
+            "description": "0 — авто. 1 и 2 — более точное ожидание кадра с повышенной нагрузкой на CPU. 3 — без сна потока, максимальная нагрузка.",
+            "env_variable": "RS_PINGBOOST",
             "default_value": "0",
             "user_viewable": true,
             "user_editable": true,
-            "rules": "required|integer|between:0,32",
+            "rules": "required|integer|in:0,1,2,3",
+            "field_type": "text"
+        },
+        {
+            "name": "Повторы раундов",
+            "description": "Служебное значение для совместимости с образом 1.0. Запись отключена.",
+            "env_variable": "RS_REPLAYS",
+            "default_value": "0",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|integer|in:0",
             "field_type": "text"
         },
         {
             "name": "Встроенный AMXX",
-            "description": "0 для первого запуска. 1 загружает cstrike/addons/amxmodx через встроенный интерпретатор Pawn. Полной совместимости с ReAPI и SQLx нет.",
+            "description": "0 — выключено. Перед включением (1) создайте cstrike/addons/amxmodx/, загрузите .amxx в plugins/ и укажите их имена в configs/plugins.ini.",
             "env_variable": "RS_AMXX",
             "default_value": "0",
             "user_viewable": true,
